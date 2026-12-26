@@ -75,3 +75,13 @@ def test_recommendations_follow_weights() -> None:
     off = {**PED_WEIGHTS, "bus_stops": 0}
     assert "bus stop" not in explain(road, "ped", off)[0]
     assert not inspection_table(f, "ped", off).indicators.str.contains("bus stop").any()
+
+
+def test_known_and_unknown_are_not_invented() -> None:
+    edges, nodes, pois = star()
+    edges["lit"] = ["yes", None, None]
+    edges["sidewalk:left"] = [None, "yes", None]
+    table = inspection_table(add_scores(build_features(edges, nodes, pois)), "ped").set_index("segment_id")
+    assert "Street lighting (as mapped): yes" in table.known[0] and "Street lighting" not in table.unknown[0]
+    assert "Sidewalk (as mapped): left: yes" in table.known[1]
+    assert "Posted speed limit" in table.unknown[2] and "Actual vehicle speeds" in table.unknown[2]

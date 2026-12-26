@@ -13,7 +13,7 @@ from streamlit_folium import st_folium
 from src.config import AREA_LABEL, CAPS, CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, ROOT, TW_WEIGHTS
 from src.data_loader import NON_ROADS, load
 from src.ml_engine import COLUMNS
-from src.recommendations import BASIC_CHECKS, explain, inspection_table, priority_table
+from src.recommendations import BASIC_CHECKS, explain, inspection_table, priority_table, road_facts
 from src.risk_scoring import add_scores, factor, normalise
 from src.style import brand, disclaimer, header, legend, tidy
 from src.visualisation import COLOURS, folium_map, offline_map
@@ -84,9 +84,9 @@ def details(row: gpd.GeoDataFrame, mode: str, label: str, weights: dict, shown: 
             st.markdown("\n".join(f"- {c}" for c in checks))
     st.markdown("**Field checks**")
     st.markdown("\n".join(f"- {c}" for c in BASIC_CHECKS[mode]))
-    known = {t: road[t] if pd.notna(road[t]) else "Unknown" for t in ["maxspeed", "surface", "sidewalk"]}
-    st.caption(f"OpenStreetMap tags. Speed limit: {known['maxspeed']}. Surface: {known['surface']}. "
-               f"Sidewalk: {known['sidewalk']}.")
+    known, unknown = road_facts(road)
+    st.markdown("**Known from OpenStreetMap:** " + "; ".join(known))
+    st.markdown("**Unknown:** " + "; ".join(unknown))
     if road.anomaly:
         st.warning("Unusual road layout (Isolation Forest). This does not prove danger.")
     st.link_button("Open satellite view", f"https://www.google.com/maps?q={point.y},{point.x}&t=k")
@@ -349,22 +349,33 @@ else:
     st.write("Choose priorities, then select a row to open its inspection card. Indicators come from "
              "mapped data; interventions are options to consider only after a site visit confirms the need.")
     every = inspection_table(segments, mode, weights)
-    one, two = st.columns([2, 3])
-    query = one.text_input("Filter by road name or segment")
+    one, two, three = st.columns([2, 3, 2])
+    query = one.text_input("Search road name or segment ID").strip()
+    order = three.selectbox("Sort by", ["Priority (highest first)", "Priority (lowest first)",
+                                        "Road name (A to Z)", "Length (longest first)"])
     shown = two.pills("Priority filter", list(COLOURS), selection_mode="multi", default=["High"], key="plan_filter")
-    table = every[every.category.isin(shown) & every.road.str.contains(query, case=False, regex=False)]
+    match = every.road.str.contains(query, case=False, regex=False) | (every.segment_id.astype(str) == query)
+    table = every[every.category.isin(shown) & match]
+    if order == "Priority (lowest first)":
+        table = table.sort_values("score", kind="stable")  # unscored stay last
+    elif order == "Road name (A to Z)":
+        table = table.sort_values("road", key=lambda s: s.str.lower(), kind="stable")
+    elif order == "Length (longest first)":
+        table = table.sort_values("length_m", ascending=False, kind="stable")
     if table.empty:
         st.info("No segments match. Select another priority level or clear the name filter.")
     else:
         st.caption(f"{len(table):,} of {len(every):,} segments shown. Equal scores are one tier, not a ranking.")
         event = st.dataframe(
             table, hide_index=True, on_select="rerun", selection_mode="single-row",
-            key=f"plan_{mode}_{query}_{'-'.join(shown)}_{weights_id}",
-            column_order=["road", "segment_id", "score", "category", "road_user", "indicators",
+            key=f"plan_{mode}_{query}_{'-'.join(shown)}_{order}_{weights_id}",
+            column_order=["road", "segment_id", "score", "category", "road_user", "indicators", "unknown",
+                          "suggested_action",
                           "field_checks", "potential_interventions", "satellite", "map"],
             column_config={
                 "road": "Road", "segment_id": "ID", "category": "Priority", "road_user": "Road user",
-                "indicators": "Main indicators", "field_checks": "Suggested field checks",
+                "indicators": "Main indicators", "unknown": "Unknown",
+                "suggested_action": "Suggested action", "field_checks": "Suggested field checks",
                 "potential_interventions": "Potential interventions",
                 "score": st.column_config.ProgressColumn("Screening score", min_value=0, max_value=100, format="%.1f"),
                 "satellite": st.column_config.LinkColumn("Satellite", display_text="View"),
@@ -375,12 +386,15 @@ else:
         with st.expander(f"Inspection card: {card.road} (ID {card.segment_id})", expanded=True):
             score_text = "Not assessed" if pd.isna(card.score) else f"{card.score:.1f} / 100, {card.category} priority"
             st.markdown(f"**{card.road_user} screening:** {score_text}")
-            st.markdown(f"**Main indicators:** {card.indicators}")
+            st.markdown(f"**Why (contributing indicators):** {card.indicators}")
+            st.markdown(f"**Known:** {card.known}")
+            st.markdown(f"**Unknown:** {card.unknown}")
+            st.markdown(f"**Suggested action:** {card.suggested_action}")
             first, second = st.columns(2)
             first.markdown("**Field checks**\n" + "".join(f"\n- {c}" for c in card.field_checks.split("; ")))
             second.markdown("**Potential interventions, if verified**\n"
                             + "".join(f"\n- {c}" for c in card.potential_interventions.split("; ")))
             st.button("Show on risk map", on_click=show_on_map, args=(int(card.segment_id),))
-        st.download_button(f"Download {len(table):,} rows as CSV", table.to_csv(index=False),
+        st.download_button(f"Download {len(table):,} rows as CSV", table.to_csv(index=False).encode("utf-8-sig"),
                            f"saferoute_{mode}_inspection.csv", "text/csv")
     st.caption("Missing OpenStreetMap information means unknown, not necessarily absent infrastructure.")

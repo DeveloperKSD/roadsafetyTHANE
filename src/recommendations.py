@@ -55,6 +55,29 @@ INTERVENTIONS = {
 }
 
 
+TAG_NAMES = {"maxspeed": "Posted speed limit", "surface": "Surface material",
+             "lit": "Street lighting", "sidewalk": "Sidewalk"}
+# OpenStreetMap indicators cannot show these, so they are unknown for every road.
+ALWAYS_UNKNOWN = ["Actual vehicle speeds", "Surface condition", "Footpath condition"]
+ACTIONS = {"High": "Conduct a physical road safety inspection",
+           "Medium": "Schedule a physical road safety inspection",
+           "Lower": "Check during routine rounds or if local reports arise",
+           "Not assessed": "Inspect separately if people walk here"}
+
+
+def road_facts(row: pd.Series) -> tuple[list[str], list[str]]:
+    """What the map data says and does not say about one road. Nothing is inferred."""
+    known = [f"Road class: {row['highway']}"]
+    unknown = []
+    for tag, name in TAG_NAMES.items():
+        value = row.get(tag)
+        if pd.notna(value):
+            known.append(f"{name} (as mapped): {value}")
+        else:
+            unknown.append(name)
+    return known, unknown + ALWAYS_UNKNOWN
+
+
 def inspection_table(f: pd.DataFrame, mode: str, weights: dict | None = None) -> pd.DataFrame:
     """One row for every segment, highest score first; unscored segments come last."""
     rows = []
@@ -63,12 +86,16 @@ def inspection_table(f: pd.DataFrame, mode: str, weights: dict | None = None) ->
         hits = [(col, why, action) for col, limit, why, action in RULES[mode] if scored and r[col] >= limit and (weights is None or weights.get(col, 0) > 0)]
         point = r.geometry.interpolate(0.5, normalized=True)
         where = f"{point.y:.6f},{point.x:.6f}"
+        known, unknown = road_facts(r)
         rows.append({
             "segment_id": int(r["segment_id"]),
             "road": r["name"] if isinstance(r["name"], str) else f"Unnamed segment {r['segment_id']}",
             "score": r[f"{mode}_score"], "category": r[f"{mode}_category"],
             "road_user": "Pedestrian" if mode == "ped" else "Two-wheeler",
             "indicators": "; ".join(h[1] for h in hits) or ("No indicator triggered" if scored else "Not assessed"),
+            "known": "; ".join(known), "unknown": "; ".join(unknown),
+            "suggested_action": ACTIONS[r[f"{mode}_category"]], "length_m": r["length_m"],
+            "lat": round(point.y, 6), "lon": round(point.x, 6),
             "field_checks": "; ".join([h[2] for h in hits] + BASIC_CHECKS[mode]),
             "potential_interventions": "; ".join(INTERVENTIONS[mode][h[0]] for h in hits) or "Decide after site visit",
             "satellite": f"https://www.google.com/maps?q={where}&t=k",

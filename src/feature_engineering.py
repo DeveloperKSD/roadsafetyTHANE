@@ -54,6 +54,11 @@ def build_features(edges: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame,
     f["bus_stops"] = count_within(roads, stops, 150)
     bridge = roads.get("bridge", pd.Series(index=roads.index, dtype=object)).fillna("no")
     f["elevated"] = bridge.astype(str).str.contains("yes|viaduct")
-    for tag in ["maxspeed", "surface", "sidewalk"]:
+    for tag in ["maxspeed", "surface", "sidewalk", "lit"]:
         f[tag] = roads.get(tag)  # missing stays missing (unknown)
+    for side in ["both", "left", "right"]:  # side-specific sidewalk tags, only where the main tag is missing
+        column = f"sidewalk:{side}"
+        if column in roads:
+            label = (f"{side}: " + roads[column].astype(str)).where(roads[column].notna())
+            f["sidewalk"] = f["sidewalk"].where(f["sidewalk"].notna(), label)
     return f
