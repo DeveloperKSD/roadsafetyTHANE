@@ -36,3 +36,40 @@ def priority_table(f: pd.DataFrame, top: int = 15) -> pd.DataFrame:
                          "unusual_layout": r["anomaly"], "reasons": why, "actions": action,
                          "x": point.x, "y": point.y})
     return pd.DataFrame(rows)
+
+
+BASIC_CHECKS = {
+    "ped": ["Verify crossing availability", "Inspect sidewalk continuity",
+            "Confirm the posted speed limit and consider speed-management measures"],
+    "tw": ["Inspect road surface condition", "Review junction visibility",
+           "Confirm the posted speed limit and consider speed-management measures"],
+}
+# Options to consider only if a site visit confirms the need. Keyed by the triggering indicator.
+INTERVENTIONS = {
+    "ped": {"schools": "School-zone signage and traffic calming", "bus_stops": "Safer crossing near the bus stop",
+            "road_class": "Speed management or a crossing refuge", "junction_density": "Better junction visibility"},
+    "tw": {"road_class": "Speed management and signage", "junction_density": "Clearer markings and sightlines",
+           "complexity": "Junction layout review", "roundabout": "Approach warning signs"},
+}
+
+
+def inspection_table(f: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """One row for every segment, highest score first; unscored segments come last."""
+    rows = []
+    for _, r in f.sort_values([f"{mode}_score", "length_m"], ascending=False).iterrows():
+        scored = pd.notna(r[f"{mode}_score"])
+        hits = [(col, why, action) for col, limit, why, action in RULES[mode] if scored and r[col] >= limit]
+        point = r.geometry.interpolate(0.5, normalized=True)
+        where = f"{point.y:.6f},{point.x:.6f}"
+        rows.append({
+            "segment_id": int(r["segment_id"]),
+            "road": r["name"] if isinstance(r["name"], str) else f"Unnamed segment {r['segment_id']}",
+            "score": r[f"{mode}_score"], "category": r[f"{mode}_category"],
+            "road_user": "Pedestrian" if mode == "ped" else "Two-wheeler",
+            "indicators": "; ".join(h[1] for h in hits) or ("No indicator triggered" if scored else "Not assessed"),
+            "field_checks": "; ".join([h[2] for h in hits] + BASIC_CHECKS[mode]),
+            "potential_interventions": "; ".join(INTERVENTIONS[mode][h[0]] for h in hits) or "Decide after site visit",
+            "satellite": f"https://www.google.com/maps?q={where}&t=k",
+            "map": f"https://www.google.com/maps?q={where}",
+        })
+    return pd.DataFrame(rows)

@@ -39,3 +39,12 @@ def test_selected_road_details_and_clear() -> None:
     assert any(m.label == "Screening score" for m in app.metric)
     next(b for b in app.button if b.label == "Clear selection").click().run(timeout=60)
     assert not app.exception and app.selectbox[0].value is None
+
+
+def test_planner_covers_every_segment_and_opens_map() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
+    app.sidebar.radio[0].set_value("Recommendations").run(timeout=60)
+    app.button_group(key="plan_filter").set_value(["High", "Medium", "Lower", "Not assessed"]).run(timeout=60)
+    assert any("2,173 of 2,173" in c.value for c in app.caption)
+    next(b for b in app.button if b.label == "Show on risk map").click().run(timeout=60)
+    assert not app.exception and app.sidebar.radio[0].value == "Risk map"
