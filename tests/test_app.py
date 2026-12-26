@@ -48,3 +48,13 @@ def test_planner_covers_every_segment_and_opens_map() -> None:
     assert any("2,173 of 2,173" in c.value for c in app.caption)
     next(b for b in app.button if b.label == "Show on risk map").click().run(timeout=60)
     assert not app.exception and app.sidebar.radio[0].value == "Risk map"
+
+
+def test_weights_persist_and_reset() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
+    app.slider(key="ped_schools").set_value(1.0).run(timeout=60)
+    app.radio(key="user").set_value("Two-wheeler").run(timeout=60)
+    app.radio(key="user").set_value("Pedestrian").run(timeout=60)
+    assert app.slider(key="ped_schools").value == 1.0
+    next(b for b in app.button if b.label == "Reset to default weights").click().run(timeout=60)
+    assert not app.exception and app.slider(key="ped_schools").value == 0.25

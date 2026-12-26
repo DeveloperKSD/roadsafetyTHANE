@@ -22,6 +22,10 @@ st.set_page_config(page_title="SafeRoute Thane", layout="wide")
 MODES = {"Pedestrian": "ped", "Two-wheeler": "tw"}
 
 
+WEIGHT_HELP = {"road_class": "Mapped road hierarchy", "schools": "Schools and colleges within 200 m",
+               "bus_stops": "Bus stops within 150 m", "junction_density": "Junctions within 100 m",
+               "hospitals": "Hospitals within 200 m", "complexity": "Arms at the busier junction",
+               "roundabout": "Tagged as a roundabout"}
 FEATURE_NOTES = [
     ("road_class", "Mapped road hierarchy, 0 to 1", "Higher-order roads may carry faster or heavier traffic"),
     ("junction_density", "Junctions within 100 m", "More points where movements can conflict"),
@@ -33,6 +37,10 @@ FEATURE_NOTES = [
     ("bus_stops", "Bus stops within 150 m", "People may cross to reach the stop"),
     ("length_m", "Segment length (used by models only)", "Describes layout, not safety"),
 ]
+
+
+def show_on_map(segment: int) -> None:
+    st.session_state.update(page="Risk map", selected=segment)
 
 
 @st.cache_data
@@ -102,18 +110,51 @@ except Exception as error:
 brand()
 page = st.sidebar.radio("Page", ["Overview", "Risk map", "ML insights", "Recommendations"],
                         label_visibility="collapsed", key="page")
-label = st.radio("Road user", list(MODES), horizontal=True, key="user")
+label = st.radio("Road user", list(MODES), horizontal=True, key="user",
+                 help="Changes the scores, map, tables and checks to suit this road user.")
 mode = MODES[label]
 defaults = PED_WEIGHTS if mode == "ped" else TW_WEIGHTS
+for user, base in [("ped", PED_WEIGHTS), ("tw", TW_WEIGHTS)]:
+    for k, v in base.items():  # reassigning keeps the other road user's weights between switches
+        st.session_state[f"{user}_{k}"] = st.session_state.get(f"{user}_{k}", v)
+
+
+def reset_weights(user: str, base: dict) -> None:
+    st.session_state.update({f"{user}_{k}": v for k, v in base.items()})
+
+
 with st.sidebar.expander("What-if: change score weights"):
-    raw = {k: st.slider(k.replace("_", " ").capitalize(), 0.0, 1.0, v, 0.05, key=f"{mode}_{k}")
-           for k, v in defaults.items()}
+    st.caption("A higher value gives that factor more influence. Values are rescaled to total 100%.")
+    raw = {k: st.slider(k.replace("_", " ").capitalize(), 0.0, 1.0, step=0.05, key=f"{mode}_{k}",
+                        help=WEIGHT_HELP[k]) for k in defaults}
+    st.button("Reset to default weights", on_click=reset_weights, args=(mode, defaults))
+if not sum(raw.values()):
+    st.warning("All weights are zero, so the default weights are being used. Raise a slider or reset.")
 total = sum(raw.values())
 weights = {k: v / total for k, v in raw.items()} if total else defaults
 segments = add_scores(segments, **{mode: weights})
 priority = priority_table(segments, top=25)
 priority = priority[priority["mode"] == label].copy()
 priority["satellite"] = [f"https://www.google.com/maps?q={a},{o}&t=k" for a, o in zip(priority.y, priority.x)]
+
+with st.expander("How to use SafeRoute"):
+    st.markdown("""
+1. Choose **Pedestrian** or **Two-wheeler**.
+2. Start on **Overview** to see where to inspect first.
+3. Open **Risk map** and click a road, or search by name, to see why it scored as it did.
+4. Use **Recommendations** to build an inspection list and download it as CSV.
+5. Verify every finding on site before acting.
+
+**Terms**
+- **Screening score:** a 0 to 100 ranking for inspection, not an accident probability.
+- **High / Medium / Lower:** top 10%, next 20%, and the rest of scored segments (ties included).
+- **Not assessed:** no score was calculated. It does not mean lower priority.
+- **Segment:** one stretch of mapped road. A named road can have many.
+- **Unusual layout:** statistically different from other segments, not proven dangerous.
+""")
+
+st.title({"Overview": "Overview", "Risk map": "Risk map", "ML insights": "Machine learning insights",
+          "Recommendations": "Inspection planner"}[page], anchor=False)
 
 if page == "Overview":
     st.markdown("SafeRoute screens mapped roads within "
@@ -122,7 +163,11 @@ if page == "Overview":
     if weights != defaults:
         st.info("Custom what-if weights are active, so scores differ from the defaults.")
     scored = segments[segments[f"{mode}_score"].notna()]
-    roads_raw = load("edges")
+    try:
+        roads_raw = load("edges")
+    except Exception as error:
+        st.error(f"Road data is missing. Run `python -m src.data_loader`, then reload. ({error})")
+        st.stop()
     roads_raw = roads_raw[~roads_raw.highway.astype(str).isin(NON_ROADS)]
     metres = roads_raw.to_crs(METRIC_CRS).length
 
@@ -160,17 +205,22 @@ if page == "Overview":
         st.caption("These attributes are not used in the score. Missing OpenStreetMap information "
                    "means unknown, not necessarily absent infrastructure.")
     st.subheader(f"Top-priority locations: {label.lower()}")
-    st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True,
+    event = st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True, on_select="rerun", selection_mode="single-row", key=f"top_{mode}",
                  column_config={"location": "Road or segment",
                                 "score": st.column_config.ProgressColumn("Screening score", min_value=0,
                                                                          max_value=100, format="%.1f"),
                                 "category": "Priority", "reasons": "Main indicators",
                                 "satellite": st.column_config.LinkColumn("Satellite", display_text="View")})
+    rows = event.selection.rows
+    if rows and rows[0] < len(priority.head(10)):
+        chosen = priority.iloc[rows[0]]
+        st.button(f"Show {chosen.location} on risk map", on_click=show_on_map, args=(int(chosen.segment_id),))
+    else:
+        st.caption("Select a row to open that road on the map.")
     st.caption("One highest-scoring segment per named road. Scores run from 0 to 100 and are not "
                "accident probabilities. Equal scores are one tier.")
 
 elif page == "Risk map":
-    st.subheader(f"Risk map: {label.lower()}")
     state = st.session_state
 
     def pick_road() -> None:
@@ -183,6 +233,8 @@ elif page == "Risk map":
     def clear() -> None:
         state.road, state.selected = None, None
 
+    current = segments[segments.segment_id == state.get("selected", -1)]
+    state.road = current.name.iloc[0] if len(current) and isinstance(current.name.iloc[0], str) else None
     one, two = st.columns([2, 3])
     one.selectbox("Find a road", sorted(segments.name.dropna().unique()), index=None, key="road",
                   placeholder="Type a road name", on_change=pick_road)
@@ -222,7 +274,6 @@ elif page == "Risk map":
 
 elif page == "ML insights":
     forest, dbscan = stats["isolation_forest"], stats["dbscan"]
-    st.subheader("Machine learning insights")
     st.write("The two models describe patterns in road layout. Neither predicts accidents or changes any score.")
     t1, t2, t3, t4 = st.tabs(["Isolation Forest", "DBSCAN", "Risk scoring", "Features"])
     with t1:
@@ -235,7 +286,12 @@ elif page == "ML insights":
         st.write(f"An anomaly is a segment whose combination of features is statistically unusual. "
                  f"The share to flag was set in advance ({forest['contamination']:.0%}), so the count "
                  "is not a finding about safety. Unusual does not mean dangerous.")
-        dist = pd.DataFrame({"Anomaly score": anomaly_scores(segments),
+        try:
+            values = anomaly_scores(segments)
+        except Exception as error:
+            st.error(f"The saved model could not be loaded. Run `python -m src.pipeline`, then reload. ({error})")
+            st.stop()
+        dist = pd.DataFrame({"Anomaly score": values,
                              "Result": segments.anomaly.map({True: "Flagged", False: "Not flagged"})})
         fig = px.histogram(dist, x="Anomaly score", color="Result", nbins=50,
                            color_discrete_map={"Flagged": "#C62828", "Not flagged": "#0B6E69"})
@@ -290,7 +346,6 @@ elif page == "ML insights":
         st.caption("Features come from OpenStreetMap. A count of 0 means nothing is mapped, not that nothing exists.")
 
 else:
-    st.subheader(f"Inspection planner: {label.lower()}")
     st.write("Choose priorities, then select a row to open its inspection card. Indicators come from "
              "mapped data; interventions are options to consider only after a site visit confirms the need.")
     every = inspection_table(segments, mode)
@@ -316,9 +371,6 @@ else:
                 "map": st.column_config.LinkColumn("Map", display_text="Open")})
         picked = event.selection.rows
         card = table.iloc[picked[0] if picked and picked[0] < len(table) else 0]
-
-        def show_on_map(segment: int) -> None:
-            st.session_state.update(page="Risk map", selected=segment, road=None)
 
         with st.expander(f"Inspection card: {card.road} (ID {card.segment_id})", expanded=True):
             score_text = "Not assessed" if pd.isna(card.score) else f"{card.score:.1f} / 100, {card.category} priority"

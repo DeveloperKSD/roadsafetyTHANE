@@ -34,6 +34,10 @@ button:focus-visible, a:focus-visible {outline: 3px solid #F2B705; outline-offse
 .sr-key {display: inline-block; margin-right: 18px; font-size: .9rem;}
 .sr-key i {display: inline-block; width: 22px; height: 6px; margin-right: 6px; vertical-align: middle;}
 footer, [data-testid="stDecoration"] {display: none;}
+@media (max-width: 1100px) {
+  [data-testid="stHorizontalBlock"] {flex-wrap: wrap;}
+  [data-testid="stColumn"] {min-width: min(100%, 320px);}
+}
 </style>"""
 
 
