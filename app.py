@@ -12,7 +12,7 @@ from src.config import CENTRE, DISCLAIMER, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M,
 from src.data_loader import coverage, load
 from src.recommendations import explain, priority_table
 from src.risk_scoring import add_scores, factor
-from src.style import header, legend, tidy
+from src.style import brand, header, legend, tidy
 from src.visualisation import COLOURS, folium_map, offline_map
 
 st.set_page_config(page_title="SafeRoute Thane", layout="wide")
@@ -35,8 +35,9 @@ except Exception as error:
     st.error(f"Results not found. Run `python -m src.pipeline`, then reload. ({error})")
     st.stop()
 
-st.sidebar.markdown("## SafeRoute")
-page = st.sidebar.radio("Page", ["Overview", "Risk map", "ML insights", "Recommendations"])
+brand()
+page = st.sidebar.radio("Page", ["Overview", "Risk map", "ML insights", "Recommendations"],
+                        label_visibility="collapsed")
 label = st.sidebar.radio("Road user", list(MODES))
 mode = MODES[label]
 defaults = PED_WEIGHTS if mode == "ped" else TW_WEIGHTS
@@ -67,6 +68,7 @@ if page == "Overview":
     right.caption("Low coverage means unknown, not that the infrastructure is missing.")
 
 elif page == "Risk map":
+    st.subheader(f"Risk map: {label.lower()}")
     shown = st.multiselect("Priority levels", list(COLOURS), default=list(COLOURS))
     roads = sorted(segments.name.dropna().unique())
     choice = st.selectbox("Find a road", roads, index=None, placeholder="Type a road name")

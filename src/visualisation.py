@@ -3,7 +3,7 @@ import folium
 import geopandas as gpd
 import plotly.graph_objects as go
 
-COLOURS = {"High": "#c62828", "Medium": "#ef8a00", "Lower": "#8a9ba8", "Not assessed": "#5e35b1"}
+COLOURS = {"High": "#C62828", "Medium": "#F2B705", "Lower": "#8a9ba8", "Not assessed": "#5e35b1"}
 
 
 def folium_map(segments: gpd.GeoDataFrame, mode: str, focus: tuple[float, float] | None,
