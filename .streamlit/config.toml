@@ -8,7 +8,7 @@ borderColor = "#D5DFE2"
 showWidgetBorder = true
 baseRadius = "6px"
 baseFontSize = 15
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 dataframeHeaderBackgroundColor = "#E4EDEE"
 dataframeBorderColor = "#D5DFE2"
 

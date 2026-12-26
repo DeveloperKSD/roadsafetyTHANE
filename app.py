@@ -295,11 +295,12 @@ elif page == "ML insights":
                              "Result": segments.anomaly.map({True: "Flagged", False: "Not flagged"})})
         fig = px.histogram(dist, x="Anomaly score", color="Result", nbins=50,
                            color_discrete_map={"Flagged": "#C62828", "Not flagged": "#0B6E69"})
-        fig.update_layout(yaxis_title="Road segments", legend_title_text="")
+        fig.update_layout(yaxis_title="Road segments", legend={"title": "", "orientation": "h", "y": 1.12})
         st.plotly_chart(tidy(fig, 340))
         st.caption("Higher anomaly score means more unusual.")
         compare = segments.groupby("anomaly")[COLUMNS].mean().T
         compare.columns = ["Flagged average" if c else "Others average" for c in compare.columns]
+        compare.index = [c.replace("_m", " (m)").replace("_", " ").capitalize() for c in compare.index]
         st.dataframe(compare.round(2))
     with t2:
         counts = segments.cluster.value_counts().sort_index()

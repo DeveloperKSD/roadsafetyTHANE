@@ -55,5 +55,5 @@ def offline_map(segments: gpd.GeoDataFrame, mode: str, focus: tuple[float, float
                         marker={"size": 16, "symbol": "x", "color": "black"})
     fig.update_yaxes(scaleanchor="x", scaleratio=1.06, visible=False)
     fig.update_xaxes(visible=False)
-    fig.update_layout(height=650, margin={"l": 0, "r": 0, "t": 0, "b": 0})
+    fig.update_layout(height=650, margin={"l": 0, "r": 0, "t": 0, "b": 0}, showlegend=False)
     return fig

@@ -38,6 +38,11 @@ footer, [data-testid="stDecoration"] {display: none;}
   [data-testid="stHorizontalBlock"] {flex-wrap: wrap;}
   [data-testid="stColumn"] {min-width: min(100%, 320px);}
 }
+[data-testid="stSidebar"] [data-testid="stExpander"] details {background: #22363D;}
+.sr-head {margin-bottom: 6px;}
+.sr-note {margin-bottom: 4px;}
+[data-testid="stSidebar"] .stButton button {color: #F2B705; border-color: #F2B705;}
+[data-testid="stSidebar"] .stButton button:hover {background: #F2B705; color: #17252A;}
 </style>"""
 
 
