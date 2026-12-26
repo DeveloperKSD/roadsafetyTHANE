@@ -27,6 +27,7 @@ h1, h2, h3 {color: #17252A; letter-spacing: -.01em;}
 .stButton button, .stDownloadButton button {font-weight: 600; border: 1px solid #0B6E69; color: #0B6E69;}
 .stButton button:hover, .stDownloadButton button:hover {background: #0B6E69; color: #fff;}
 button:focus-visible, a:focus-visible {outline: 3px solid #F2B705; outline-offset: 2px;}
+.sr-note {background: #FFF7DC; border: 1px solid #F2B705; border-radius: 8px; padding: 10px 16px;}
 .sr-legend {background: #fff; border: 1px solid #D5DFE2; border-radius: 8px; padding: 8px 14px;}
 .sr-key {display: inline-block; margin-right: 18px; font-size: .9rem;}
 .sr-key i {display: inline-block; width: 22px; height: 6px; margin-right: 6px; vertical-align: middle;}
@@ -38,6 +39,11 @@ def header() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="sr-head"><b>SafeRoute Thane</b>'
                 '<div>Road Safety Inspection Intelligence</div></div>', unsafe_allow_html=True)
+
+
+def disclaimer() -> None:
+    st.markdown('<div class="sr-note"><b>Preliminary infrastructure screening — not accident prediction.</b> '
+                'Scores are not validated accident probabilities.</div>', unsafe_allow_html=True)
 
 
 def brand() -> None:

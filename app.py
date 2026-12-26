@@ -8,11 +8,11 @@ import streamlit as st
 from shapely.geometry import Point
 from streamlit_folium import st_folium
 
-from src.config import CENTRE, DISCLAIMER, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M, TW_WEIGHTS
-from src.data_loader import coverage, load
+from src.config import CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M, TW_WEIGHTS
+from src.data_loader import NON_ROADS, load
 from src.recommendations import explain, priority_table
 from src.risk_scoring import add_scores, factor
-from src.style import brand, header, legend, tidy
+from src.style import brand, disclaimer, header, legend, tidy
 from src.visualisation import COLOURS, folium_map, offline_map
 
 st.set_page_config(page_title="SafeRoute Thane", layout="wide")
@@ -20,17 +20,16 @@ MODES = {"Pedestrian": "ped", "Two-wheeler": "tw"}
 
 
 @st.cache_data
-def read_outputs() -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict, pd.DataFrame]:
+def read_outputs() -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict]:
     return (gpd.read_file(PROCESSED_DIR / "segments.geojson"),
             pd.read_csv(PROCESSED_DIR / "priority_locations.csv"),
-            json.loads((PROCESSED_DIR / "model_stats.json").read_text()),
-            coverage(load("edges")))
+            json.loads((PROCESSED_DIR / "model_stats.json").read_text()))
 
 
 header()
-st.caption(DISCLAIMER)
+disclaimer()
 try:
-    segments, _, stats, tags = read_outputs()
+    segments, _, stats = read_outputs()
 except Exception as error:
     st.error(f"Results not found. Run `python -m src.pipeline`, then reload. ({error})")
     st.stop()
@@ -52,20 +51,58 @@ priority = priority[priority["mode"] == label].copy()
 priority["satellite"] = [f"https://www.google.com/maps?q={a},{o}&t=k" for a, o in zip(priority.y, priority.x)]
 
 if page == "Overview":
-    st.subheader(f"Where to inspect first, {RADIUS_M / 1000:g} km around Thane station")
-    a, b, c = st.columns(3)
-    a.metric("Road length assessed", f"{segments.length_m.sum() / 1000:.1f} km", border=True)
-    b.metric("Road segments", f"{len(segments):,}", border=True)
-    c.metric("High priority segments", int((segments[f"{mode}_category"] == "High").sum()), border=True)
-    left, right = st.columns(2)
-    top = priority.head(10)
-    left.markdown(f"**Top locations: {label.lower()}**")
-    left.plotly_chart(tidy(px.bar(top, x="score", y="location", orientation="h", range_x=[0, 100],
-                             color_discrete_sequence=["#0b6e69"])
-                      .update_yaxes(autorange="reversed", title=None)))
-    right.markdown("**Share of road length with each OpenStreetMap tag**")
-    right.dataframe(tags, hide_index=True)
-    right.caption("Low coverage means unknown, not that the infrastructure is missing.")
+    st.markdown("SafeRoute screens mapped roads within "
+                f"{RADIUS_M / 1000:g} km of Thane station and suggests where to inspect first "
+                "for pedestrians and two-wheeler riders, using OpenStreetMap indicators.")
+    if weights != defaults:
+        st.info("Custom what-if weights are active, so scores differ from the defaults.")
+    scored = segments[segments[f"{mode}_score"].notna()]
+    roads_raw = load("edges")
+    roads_raw = roads_raw[~roads_raw.highway.astype(str).isin(NON_ROADS)]
+    metres = roads_raw.to_crs(METRIC_CRS).length
+
+    def share(*cols: str) -> float:
+        cols = [c for c in cols if c in roads_raw]
+        return 100 * metres[roads_raw[cols].notna().any(axis=1)].sum() / metres.sum()
+
+    attributes = {"Speed limit": share("maxspeed"), "Surface": share("surface"),
+                  "Lanes": share("lanes"), "Street lighting": share("lit"),
+                  "Sidewalk": share("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")}
+    a, b, c, d = st.columns(4)
+    a.metric("Road length assessed", f"{scored.length_m.sum() / 1000:.1f} km",
+             help=f"Total length of segments with a {label.lower()} score.")
+    b.metric("Road segments analysed", f"{len(segments):,}",
+             help="Publicly accessible road segments in the study area.")
+    c.metric("High-priority segments", f"{(segments[f'{mode}_category'] == 'High').sum():,}",
+             help="Top 10% of scores (ties included). A relative ranking, not a measure of danger.")
+    d.metric("Relevant data coverage", f"{sum(attributes.values()) / len(attributes):.1f}%",
+             help="Average share of road length tagged for speed limit, surface, lanes, lighting and sidewalk.")
+    left, right = st.columns([3, 2])
+    with left:
+        st.subheader("Priority distribution")
+        counts = segments[f"{mode}_category"].value_counts().reindex(list(COLOURS), fill_value=0)
+        fig = px.bar(x=counts.index, y=counts.values, color=counts.index,
+                     color_discrete_map=COLOURS, text=counts.values)
+        fig.update_layout(showlegend=False, xaxis_title=None, yaxis_title="Road segments")
+        st.plotly_chart(tidy(fig, 340))
+        st.caption(f"{label} view. Not assessed means no score (bridges and flyovers "
+                   "for pedestrians). It does not mean lower priority.")
+    with right:
+        st.subheader("Data coverage by attribute")
+        st.dataframe(pd.DataFrame({"Attribute": attributes.keys(), "Road length tagged (%)": attributes.values()}),
+                     hide_index=True,
+                     column_config={"Road length tagged (%)": st.column_config.NumberColumn(format="%.1f")})
+        st.caption("These attributes are not used in the score. Missing OpenStreetMap information "
+                   "means unknown, not necessarily absent infrastructure.")
+    st.subheader(f"Top-priority locations: {label.lower()}")
+    st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True,
+                 column_config={"location": "Road or segment",
+                                "score": st.column_config.ProgressColumn("Screening score", min_value=0,
+                                                                         max_value=100, format="%.1f"),
+                                "category": "Priority", "reasons": "Main indicators",
+                                "satellite": st.column_config.LinkColumn("Satellite", display_text="View")})
+    st.caption("One highest-scoring segment per named road. Scores run from 0 to 100 and are not "
+               "accident probabilities. Equal scores are one tier.")
 
 elif page == "Risk map":
     st.subheader(f"Risk map: {label.lower()}")
