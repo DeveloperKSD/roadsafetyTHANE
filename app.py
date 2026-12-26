@@ -2,14 +2,17 @@
 import json
 
 import geopandas as gpd
+import joblib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 from shapely.geometry import Point
+from sklearn.preprocessing import StandardScaler
 from streamlit_folium import st_folium
 
-from src.config import CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M, TW_WEIGHTS
+from src.config import CAPS, CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M, ROOT, TW_WEIGHTS
 from src.data_loader import NON_ROADS, load
+from src.ml_engine import COLUMNS
 from src.recommendations import BASIC_CHECKS, explain, inspection_table, priority_table
 from src.risk_scoring import add_scores, factor
 from src.style import brand, disclaimer, header, legend, tidy
@@ -17,6 +20,26 @@ from src.visualisation import COLOURS, folium_map, offline_map
 
 st.set_page_config(page_title="SafeRoute Thane", layout="wide")
 MODES = {"Pedestrian": "ped", "Two-wheeler": "tw"}
+
+
+FEATURE_NOTES = [
+    ("road_class", "Mapped road hierarchy, 0 to 1", "Higher-order roads may carry faster or heavier traffic"),
+    ("junction_density", "Junctions within 100 m", "More points where movements can conflict"),
+    ("complexity", "Number of arms at the busier end", "Multi-arm junctions can be harder to read"),
+    ("roundabout", "Tagged as a roundabout", "Approaches and merging deserve a look"),
+    ("oneway", "Tagged one-way (used by models only)", "Affects expected traffic direction"),
+    ("schools", "Schools and colleges within 200 m", "Likely pedestrian activity"),
+    ("hospitals", "Hospitals within 200 m", "Visitors and vulnerable road users"),
+    ("bus_stops", "Bus stops within 150 m", "People may cross to reach the stop"),
+    ("length_m", "Segment length (used by models only)", "Describes layout, not safety"),
+]
+
+
+@st.cache_data
+def anomaly_scores(_segments: gpd.GeoDataFrame) -> list:
+    """Scores from the saved forest, using the same standardisation as the pipeline."""
+    model = joblib.load(ROOT / "models" / "isolation_forest.joblib")
+    return (-model.score_samples(StandardScaler().fit_transform(_segments[COLUMNS]))).tolist()
 
 
 def details(row: gpd.GeoDataFrame, mode: str, label: str, weights: dict, shown: list) -> None:
@@ -199,27 +222,72 @@ elif page == "Risk map":
 
 elif page == "ML insights":
     forest, dbscan = stats["isolation_forest"], stats["dbscan"]
-    st.subheader("Isolation Forest: unusual road layouts")
-    a, b = st.columns(2)
-    a.metric("Segments flagged", forest["flagged"])
-    b.metric("Overlap across random seeds",
-             " / ".join(f"{v:.0%}" for v in forest["seed_overlap_jaccard"]))
-    st.write("Unusual means statistically different, not dangerous. Flags do not change scores.")
-    features = ["road_class", "junction_density", "complexity", "schools", "bus_stops", "length_m"]
-    compare = segments.groupby("anomaly")[features].mean().T
-    compare.columns = ["Flagged average" if c else "Others average" for c in compare.columns]
-    st.dataframe(compare.round(2))
-    st.subheader("DBSCAN: spatial clusters")
-    a, b, c = st.columns(3)
-    a.metric("Clusters", dbscan["clusters"])
-    b.metric("Noise share", f"{dbscan['noise_share']:.1%}")
-    c.metric("Silhouette", dbscan["silhouette_without_noise"])
-    st.warning("Weak clustering: most segments fall in one cluster, so it does not "
-               "separate distinct road environments here.")
-    st.dataframe(segments.cluster.value_counts().rename_axis("cluster (-1 is noise)")
-                 .reset_index(name="segments"), hide_index=True)
-    with st.expander("Score weights and model parameters"):
-        st.json({"pedestrian_weights": PED_WEIGHTS, "two_wheeler_weights": TW_WEIGHTS, **stats})
+    st.subheader("Machine learning insights")
+    st.write("The two models describe patterns in road layout. Neither predicts accidents or changes any score.")
+    t1, t2, t3, t4 = st.tabs(["Isolation Forest", "DBSCAN", "Risk scoring", "Features"])
+    with t1:
+        flagged = int(segments.anomaly.sum())
+        a, b, c = st.columns(3)
+        a.metric("Segments flagged", f"{flagged:,}")
+        b.metric("Segments not flagged", f"{len(segments) - flagged:,}")
+        c.metric("Overlap across random seeds", " / ".join(f"{v:.0%}" for v in forest["seed_overlap_jaccard"]),
+                 help="Jaccard overlap of flagged sets when the random seed changes. 100% would be identical.")
+        st.write(f"An anomaly is a segment whose combination of features is statistically unusual. "
+                 f"The share to flag was set in advance ({forest['contamination']:.0%}), so the count "
+                 "is not a finding about safety. Unusual does not mean dangerous.")
+        dist = pd.DataFrame({"Anomaly score": anomaly_scores(segments),
+                             "Result": segments.anomaly.map({True: "Flagged", False: "Not flagged"})})
+        fig = px.histogram(dist, x="Anomaly score", color="Result", nbins=50,
+                           color_discrete_map={"Flagged": "#C62828", "Not flagged": "#0B6E69"})
+        fig.update_layout(yaxis_title="Road segments", legend_title_text="")
+        st.plotly_chart(tidy(fig, 340))
+        st.caption("Higher anomaly score means more unusual.")
+        compare = segments.groupby("anomaly")[COLUMNS].mean().T
+        compare.columns = ["Flagged average" if c else "Others average" for c in compare.columns]
+        st.dataframe(compare.round(2))
+    with t2:
+        counts = segments.cluster.value_counts().sort_index()
+        a, b, c = st.columns(3)
+        a.metric("Clusters", dbscan["clusters"])
+        b.metric("Noise points", f"{(segments.cluster == -1).sum():,}", f"{dbscan['noise_share']:.1%} of segments",
+                 delta_color="off", delta_arrow="off")
+        c.metric("Silhouette (without noise)", dbscan["silhouette_without_noise"],
+                 help="Ranges from -1 to 1. Values near 0 mean clusters overlap.")
+        names = ["Noise" if i == -1 else f"Cluster {i}" for i in counts.index]
+        fig = px.bar(x=names, y=counts.values, text=counts.values, color_discrete_sequence=["#0B6E69"])
+        fig.update_layout(xaxis_title=None, yaxis_title="Road segments")
+        st.plotly_chart(tidy(fig, 320))
+        ari = dbscan["stability_ari"]
+        st.warning(f"Weak clustering: the largest cluster holds {counts.drop(-1, errors='ignore').max() / len(segments):.0%} "
+                   "of segments, so it does not separate distinct road environments here. "
+                   "Clusters do not establish accident risk.")
+        st.write(f"Stability (adjusted Rand index) when the neighbourhood radius changes: "
+                 f"{ari['0.9']} at 90% and {ari['1.1']} at 110%. Results depend on this setting "
+                 f"(eps {dbscan['eps']}, minimum samples {dbscan['min_samples']}).")
+    with t3:
+        st.write("Risk scoring is a transparent rule, not machine learning. Score = 100 × sum of "
+                 "(weight × factor), where each factor is scaled from 0 to 1. Weights are the team's "
+                 "judgement, not fitted to accident data. Scores are not accident probabilities.")
+        pretty = lambda k: k.replace("_", " ").capitalize()
+        for column, title, base in zip(st.columns(2), ["Pedestrian", "Two-wheeler"], [PED_WEIGHTS, TW_WEIGHTS]):
+            column.markdown(f"**{title}: default weights**")
+            column.dataframe(pd.DataFrame(
+                {"Factor": [pretty(k) for k in base], "Weight": [f"{v:.0%}" for v in base.values()],
+                 "Full points at": [f"{CAPS[k]} or more" if k in CAPS else "scale maximum (1)" for k in base]}),
+                hide_index=True)
+        scored = segments[segments[f"{mode}_score"].notna()]
+        rows = [{"Factor": pretty(k), "Group": group, "Average points": 100 * w * factor(part, k).mean()}
+                for group, part in [("All scored", scored), ("High priority", scored[scored[f"{mode}_category"] == "High"])]
+                for k, w in weights.items()]
+        st.markdown(f"**Average contribution: {label.lower()}, current weights**")
+        fig = px.bar(pd.DataFrame(rows), x="Average points", y="Factor", color="Group", barmode="group",
+                     orientation="h", color_discrete_map={"All scored": "#0B6E69", "High priority": "#C62828"})
+        fig.update_layout(yaxis_title=None, legend_title_text="")
+        st.plotly_chart(tidy(fig, 360))
+    with t4:
+        st.dataframe(pd.DataFrame(FEATURE_NOTES, columns=["Feature", "What it measures", "Why an inspector may care"]),
+                     hide_index=True)
+        st.caption("Features come from OpenStreetMap. A count of 0 means nothing is mapped, not that nothing exists.")
 
 else:
     st.subheader(f"Inspection planner: {label.lower()}")
