@@ -10,11 +10,11 @@ from shapely.geometry import Point
 from sklearn.preprocessing import StandardScaler
 from streamlit_folium import st_folium
 
-from src.config import CAPS, CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M, ROOT, TW_WEIGHTS
+from src.config import AREA_LABEL, CAPS, CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, ROOT, TW_WEIGHTS
 from src.data_loader import NON_ROADS, load
 from src.ml_engine import COLUMNS
 from src.recommendations import BASIC_CHECKS, explain, inspection_table, priority_table
-from src.risk_scoring import add_scores, factor
+from src.risk_scoring import add_scores, factor, normalise
 from src.style import brand, disclaimer, header, legend, tidy
 from src.visualisation import COLOURS, folium_map, offline_map
 
@@ -77,7 +77,7 @@ def details(row: gpd.GeoDataFrame, mode: str, label: str, weights: dict, shown: 
         st.dataframe(pd.DataFrame(parts, columns=["Factor", "Indicator value", "Points"]), hide_index=True,
                      column_config={"Indicator value": st.column_config.NumberColumn(format="%.2f"),
                                     "Points": st.column_config.NumberColumn(format="%.1f")})
-        _, action = explain(road, mode)
+        _, action = explain(road, mode, weights)
         checks = [c for c in action.split("; ") if c]
         if checks:
             st.markdown("**Recommendations from mapped indicators**")
@@ -130,10 +130,10 @@ with st.sidebar.expander("What-if: change score weights"):
     st.button("Reset to default weights", on_click=reset_weights, args=(mode, defaults))
 if not sum(raw.values()):
     st.warning("All weights are zero, so the default weights are being used. Raise a slider or reset.")
-total = sum(raw.values())
-weights = {k: v / total for k, v in raw.items()} if total else defaults
+weights = normalise(raw, defaults)
+weights_id = "-".join(f"{v:.3f}" for v in weights.values())  # new weights clear table selections
 segments = add_scores(segments, **{mode: weights})
-priority = priority_table(segments, top=25)
+priority = priority_table(segments, top=25, weights={mode: weights})
 priority = priority[priority["mode"] == label].copy()
 priority["satellite"] = [f"https://www.google.com/maps?q={a},{o}&t=k" for a, o in zip(priority.y, priority.x)]
 
@@ -157,8 +157,7 @@ st.title({"Overview": "Overview", "Risk map": "Risk map", "ML insights": "Machin
           "Recommendations": "Inspection planner"}[page], anchor=False)
 
 if page == "Overview":
-    st.markdown("SafeRoute screens mapped roads within "
-                f"{RADIUS_M / 1000:g} km of Thane station and suggests where to inspect first "
+    st.markdown(f"SafeRoute screens mapped roads in {AREA_LABEL} and suggests where to inspect first "
                 "for pedestrians and two-wheeler riders, using OpenStreetMap indicators.")
     if weights != defaults:
         st.info("Custom what-if weights are active, so scores differ from the defaults.")
@@ -205,7 +204,7 @@ if page == "Overview":
         st.caption("These attributes are not used in the score. Missing OpenStreetMap information "
                    "means unknown, not necessarily absent infrastructure.")
     st.subheader(f"Top-priority locations: {label.lower()}")
-    event = st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True, on_select="rerun", selection_mode="single-row", key=f"top_{mode}",
+    event = st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True, on_select="rerun", selection_mode="single-row", key=f"top_{mode}_{weights_id}",
                  column_config={"location": "Road or segment",
                                 "score": st.column_config.ProgressColumn("Screening score", min_value=0,
                                                                          max_value=100, format="%.1f"),
@@ -349,7 +348,7 @@ elif page == "ML insights":
 else:
     st.write("Choose priorities, then select a row to open its inspection card. Indicators come from "
              "mapped data; interventions are options to consider only after a site visit confirms the need.")
-    every = inspection_table(segments, mode)
+    every = inspection_table(segments, mode, weights)
     one, two = st.columns([2, 3])
     query = one.text_input("Filter by road name or segment")
     shown = two.pills("Priority filter", list(COLOURS), selection_mode="multi", default=["High"], key="plan_filter")
@@ -360,7 +359,7 @@ else:
         st.caption(f"{len(table):,} of {len(every):,} segments shown. Equal scores are one tier, not a ranking.")
         event = st.dataframe(
             table, hide_index=True, on_select="rerun", selection_mode="single-row",
-            key=f"plan_{mode}_{query}_{'-'.join(shown)}",
+            key=f"plan_{mode}_{query}_{'-'.join(shown)}_{weights_id}",
             column_order=["road", "segment_id", "score", "category", "road_user", "indicators",
                           "field_checks", "potential_interventions", "satellite", "map"],
             column_config={

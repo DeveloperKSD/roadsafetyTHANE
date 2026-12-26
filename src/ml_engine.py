@@ -13,6 +13,8 @@ MIN_SAMPLES = 15
 
 
 def run_models(f: pd.DataFrame) -> tuple[pd.DataFrame, dict, IsolationForest]:
+    if f.empty:
+        raise ValueError("No public roads to model. Check the data in data/raw.")
     x = StandardScaler().fit_transform(f[COLUMNS])
     mid = f.geometry.interpolate(0.5, normalized=True)
     spatial = np.column_stack([x, mid.x / 250, mid.y / 250])  # 250 m = one unit

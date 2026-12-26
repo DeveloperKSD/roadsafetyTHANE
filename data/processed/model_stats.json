@@ -1,12 +1,12 @@
 {
   "dbscan": {
-    "eps": 2.742,
+    "eps": 2.734,
     "min_samples": 15,
     "clusters": 3,
     "noise_share": 0.028,
-    "silhouette_without_noise": 0.156,
+    "silhouette_without_noise": 0.157,
     "stability_ari": {
-      "0.9": 0.834,
+      "0.9": 0.831,
       "1.1": 0.662
     }
   },
@@ -15,8 +15,8 @@
     "contamination": 0.05,
     "flagged": 109,
     "seed_overlap_jaccard": [
-      0.652,
-      0.802
+      0.58,
+      0.758
     ]
   }
 }

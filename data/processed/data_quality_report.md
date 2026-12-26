@@ -2,7 +2,7 @@
 
 Source: OpenStreetMap via Overpass (c) OpenStreetMap contributors
 Retrieved (UTC): {'network': '2026-12-26T07:08:40+00:00', 'pois': '2026-12-26T07:08:41+00:00'}
-Area: 1500 m around (19.186, 72.9758)
+Area: square extending 1500 m north, south, east and west of (19.186, 72.9758)
 
 - Road segments: 2934 (156.1 km)
 - Footpath-type segments: 245 (8.4 km)

@@ -102,7 +102,7 @@ def write_report() -> str:
         "# Data quality report", "",
         "Source: OpenStreetMap via Overpass (c) OpenStreetMap contributors",
         f"Retrieved (UTC): {meta}",
-        f"Area: {RADIUS_M} m around {CENTRE}", "",
+        f"Area: square extending {RADIUS_M} m north, south, east and west of {CENTRE}", "",
         f"- Road segments: {int(is_road.sum())} ({km[is_road].sum():.1f} km)",
         f"- Footpath-type segments: {int((~is_road).sum())} ({km[~is_road].sum():.1f} km)",
         f"- Nodes where 3+ streets meet: {int((nodes['street_count'] >= 3).sum())}", "",

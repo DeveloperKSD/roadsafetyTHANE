@@ -17,19 +17,21 @@ RULES = {
 }
 
 
-def explain(row: pd.Series, mode: str) -> tuple[str, str]:
-    hits = [(why, action) for col, limit, why, action in RULES[mode] if row[col] >= limit]
+def explain(row: pd.Series, mode: str, weights: dict | None = None) -> tuple[str, str]:
+    """Indicators weighted zero are left out, because they add nothing to the score."""
+    hits = [(why, action) for col, limit, why, action in RULES[mode]
+            if row[col] >= limit and (weights is None or weights.get(col, 0) > 0)]
     return ("; ".join(h[0] for h in hits), "; ".join(h[1] for h in hits))
 
 
-def priority_table(f: pd.DataFrame, top: int = 15) -> pd.DataFrame:
+def priority_table(f: pd.DataFrame, top: int = 15, weights: dict | None = None) -> pd.DataFrame:
     """Best-scoring segment per named road (unnamed segments stay separate)."""
     rows = []
     for mode, label in [("ped", "Pedestrian"), ("tw", "Two-wheeler")]:
         d = f[f[f"{mode}_score"].notna()].sort_values([f"{mode}_score", "length_m"], ascending=False).copy()
         d["location"] = d["name"].fillna("Unnamed segment " + d["segment_id"].astype(str))
         for _, r in d.drop_duplicates("location").head(top).iterrows():
-            why, action = explain(r, mode)
+            why, action = explain(r, mode, (weights or {}).get(mode))
             point = r.geometry.interpolate(0.5, normalized=True)
             rows.append({"mode": label, "location": r["location"], "segment_id": r["segment_id"],
                          "score": r[f"{mode}_score"], "category": r[f"{mode}_category"],
@@ -53,12 +55,12 @@ INTERVENTIONS = {
 }
 
 
-def inspection_table(f: pd.DataFrame, mode: str) -> pd.DataFrame:
+def inspection_table(f: pd.DataFrame, mode: str, weights: dict | None = None) -> pd.DataFrame:
     """One row for every segment, highest score first; unscored segments come last."""
     rows = []
     for _, r in f.sort_values([f"{mode}_score", "length_m"], ascending=False).iterrows():
         scored = pd.notna(r[f"{mode}_score"])
-        hits = [(col, why, action) for col, limit, why, action in RULES[mode] if scored and r[col] >= limit]
+        hits = [(col, why, action) for col, limit, why, action in RULES[mode] if scored and r[col] >= limit and (weights is None or weights.get(col, 0) > 0)]
         point = r.geometry.interpolate(0.5, normalized=True)
         where = f"{point.y:.6f},{point.x:.6f}"
         rows.append({

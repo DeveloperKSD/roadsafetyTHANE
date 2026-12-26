@@ -5,11 +5,17 @@ from src.config import CAPS, PED_WEIGHTS, TW_WEIGHTS
 
 
 def factor(features: pd.DataFrame, name: str) -> pd.Series:
-    return (features[name] / CAPS.get(name, 1)).clip(0, 1)
+    return (features[name].astype(float) / CAPS.get(name, 1)).clip(0, 1)  # float also covers empty input
 
 
 def score(features: pd.DataFrame, weights: dict[str, float]) -> pd.Series:
     return (100 * sum(w * factor(features, n) for n, w in weights.items())).round(1)
+
+
+def normalise(raw: dict[str, float], defaults: dict[str, float]) -> dict[str, float]:
+    """Rescale weights to total 1. All zeros falls back to the defaults."""
+    total = sum(raw.values())
+    return {k: v / total for k, v in raw.items()} if total else dict(defaults)
 
 
 def categorise(scores: pd.Series) -> pd.Series:

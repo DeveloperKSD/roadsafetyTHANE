@@ -20,7 +20,9 @@ def build_features(edges: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame,
                    pois: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     access = edges.get("access", pd.Series(index=edges.index, dtype=object)).fillna("")
     private = access.str.split(";").map(lambda v: bool({"private", "no"} & set(v)))
-    roads = edges[(edges["highway"].map(class_level) > 0) & ~private].to_crs(METRIC_CRS).reset_index(drop=True)
+    drivable = edges["highway"].map(class_level).astype(float) > 0  # astype keeps empty input working
+    usable = edges.geometry.notna() & ~edges.geometry.is_empty
+    roads = edges[drivable & usable & ~private].to_crs(METRIC_CRS).reset_index(drop=True)
     nodes, pois = nodes.to_crs(METRIC_CRS), pois.to_crs(METRIC_CRS)
 
     degree = pd.concat([roads["u"], roads["v"]]).value_counts()  # public roads only
@@ -40,10 +42,15 @@ def build_features(edges: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame,
     ends = pd.concat([roads["u"].map(degree), roads["v"].map(degree)], axis=1).max(axis=1)
     f["complexity"] = ((ends - 2) / 2).clip(0, 1)
     f["roundabout"] = (roads.get("junction", pd.Series(index=roads.index, dtype=object)) == "roundabout").astype(int)
-    f["oneway"] = roads["oneway"].astype(str).str.contains("True").astype(int)
+    oneway = roads.get("oneway", pd.Series(index=roads.index, dtype=object))
+    f["oneway"] = oneway.astype(str).str.contains("True").astype(int)  # untagged counts as 0
     f["schools"] = count_within(roads, select("amenity", ["school", "college"]), 200)
     f["hospitals"] = count_within(roads, select("amenity", ["hospital"]), 200)
-    stops = pd.concat([select("highway", ["bus_stop"]), select("amenity", ["bus_station"])])
+    is_stop = pd.Series(False, index=pois.index)
+    for column, value in [("highway", "bus_stop"), ("amenity", "bus_station")]:
+        if column in pois:
+            is_stop |= pois[column] == value
+    stops = pois[is_stop].geometry  # a feature with both tags counts once
     f["bus_stops"] = count_within(roads, stops, 150)
     bridge = roads.get("bridge", pd.Series(index=roads.index, dtype=object)).fillna("no")
     f["elevated"] = bridge.astype(str).str.contains("yes|viaduct")
