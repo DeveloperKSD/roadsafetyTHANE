@@ -28,6 +28,8 @@ h1, h2, h3 {color: #17252A; letter-spacing: -.01em;}
 .stButton button:hover, .stDownloadButton button:hover {background: #0B6E69; color: #fff;}
 button:focus-visible, a:focus-visible {outline: 3px solid #F2B705; outline-offset: 2px;}
 .sr-note {background: #FFF7DC; border: 1px solid #F2B705; border-radius: 8px; padding: 10px 16px;}
+.st-key-user {background: #fff; border: 2px solid #0B6E69; border-radius: 8px; padding: 10px 16px;}
+.st-key-user label p {font-weight: 600; font-size: 1rem;}
 .sr-legend {background: #fff; border: 1px solid #D5DFE2; border-radius: 8px; padding: 8px 14px;}
 .sr-key {display: inline-block; margin-right: 18px; font-size: .9rem;}
 .sr-key i {display: inline-block; width: 22px; height: 6px; margin-right: 6px; vertical-align: middle;}
@@ -52,7 +54,7 @@ def brand() -> None:
 
 def legend() -> None:
     labels = {"High": "High (top 10%)", "Medium": "Medium (next 20%)", "Lower": "Lower",
-              "Not assessed": "Bridge, not scored"}
+              "Not assessed": "Not assessed (bridge, dashed)"}
     keys = "".join(f'<span class="sr-key"><i style="background:{COLOURS[k]}"></i>{v}</span>'
                    for k, v in labels.items())
     st.markdown(f'<div class="sr-legend">{keys}</div>', unsafe_allow_html=True)

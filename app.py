@@ -19,6 +19,51 @@ st.set_page_config(page_title="SafeRoute Thane", layout="wide")
 MODES = {"Pedestrian": "ped", "Two-wheeler": "tw"}
 
 
+def details(row: gpd.GeoDataFrame, mode: str, label: str, weights: dict, shown: list) -> None:
+    road = row.iloc[0]
+    name = road["name"] if isinstance(road["name"], str) else "Unnamed road"
+    category, value = road[f"{mode}_category"], road[f"{mode}_score"]
+    st.subheader(name)
+    st.caption(f"Segment {road.segment_id} · {road.length_m:.0f} m · {label} screening")
+    st.button("Clear selection", on_click=lambda: st.session_state.update(road=None, selected=None))
+    if category not in shown:
+        st.info("This road is hidden on the map by the priority filter.")
+    point = road.geometry.interpolate(0.5, normalized=True)
+    if pd.isna(value):
+        st.warning("Not assessed: bridges and flyovers have no pedestrian score. "
+                   "This is different from Lower priority. Inspect separately if people walk here.")
+    else:
+        a, b = st.columns(2)
+        a.metric("Screening score", f"{value:.1f} / 100")
+        b.metric("Priority", category)
+        parts = [(k.replace("_", " ").capitalize(), float(road[k]), 100 * w * float(factor(row, k).iloc[0]))
+                 for k, w in weights.items()]
+        top = [f"{n.lower()} ({p:.0f} points)" for n, _, p in sorted(parts, key=lambda x: -x[2]) if p > 0][:3]
+        st.markdown("**Why this score**")
+        st.write(("The largest contributions come from " + ", ".join(top) + ". " if top else
+                  "No scoring factor contributes under these weights. ")
+                 + "The score ranks roads for inspection. It is not an accident probability.")
+        st.dataframe(pd.DataFrame(parts, columns=["Factor", "Indicator value", "Points"]), hide_index=True,
+                     column_config={"Indicator value": st.column_config.NumberColumn(format="%.2f"),
+                                    "Points": st.column_config.NumberColumn(format="%.1f")})
+        _, action = explain(road, mode)
+        checks = [c for c in action.split("; ") if c]
+        if checks:
+            st.markdown("**Recommendations from mapped indicators**")
+            st.markdown("\n".join(f"- {c}" for c in checks))
+    st.markdown("**Field checks**")
+    basics = (["Verify crossing availability", "Inspect sidewalk continuity"] if mode == "ped"
+              else ["Inspect road surface condition", "Review junction visibility"])
+    basics.append("Confirm the posted speed limit and consider speed-management measures")
+    st.markdown("\n".join(f"- {c}" for c in basics))
+    known = {t: road[t] if pd.notna(road[t]) else "Unknown" for t in ["maxspeed", "surface", "sidewalk"]}
+    st.caption(f"OpenStreetMap tags. Speed limit: {known['maxspeed']}. Surface: {known['surface']}. "
+               f"Sidewalk: {known['sidewalk']}.")
+    if road.anomaly:
+        st.warning("Unusual road layout (Isolation Forest). This does not prove danger.")
+    st.link_button("Open satellite view", f"https://www.google.com/maps?q={point.y},{point.x}&t=k")
+
+
 @st.cache_data
 def read_outputs() -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict]:
     return (gpd.read_file(PROCESSED_DIR / "segments.geojson"),
@@ -37,7 +82,7 @@ except Exception as error:
 brand()
 page = st.sidebar.radio("Page", ["Overview", "Risk map", "ML insights", "Recommendations"],
                         label_visibility="collapsed")
-label = st.sidebar.radio("Road user", list(MODES))
+label = st.radio("Road user", list(MODES), horizontal=True, key="user")
 mode = MODES[label]
 defaults = PED_WEIGHTS if mode == "ped" else TW_WEIGHTS
 with st.sidebar.expander("What-if: change score weights"):
@@ -106,51 +151,54 @@ if page == "Overview":
 
 elif page == "Risk map":
     st.subheader(f"Risk map: {label.lower()}")
-    shown = st.multiselect("Priority levels", list(COLOURS), default=list(COLOURS))
-    roads = sorted(segments.name.dropna().unique())
-    choice = st.selectbox("Find a road", roads, index=None, placeholder="Type a road name")
-    picked, focus = None, None
-    if choice:
-        picked = segments[segments.name == choice].sort_values(f"{mode}_score", ascending=False).iloc[0]
-        point = picked.geometry.interpolate(0.5, normalized=True)
-        focus = (point.y, point.x)
+    state = st.session_state
+
+    def pick_road() -> None:
+        if state.road:
+            match = segments[segments.name == state.road]
+            state.selected = int(match.sort_values(f"{mode}_score", ascending=False).iloc[0].segment_id)
+        else:
+            state.selected = None
+
+    def clear() -> None:
+        state.road, state.selected = None, None
+
+    one, two = st.columns([2, 3])
+    one.selectbox("Find a road", sorted(segments.name.dropna().unique()), index=None, key="road",
+                  placeholder="Type a road name", on_change=pick_road)
+    shown = two.pills("Priority filter", list(COLOURS), selection_mode="multi", default=list(COLOURS))
     view = segments[segments[f"{mode}_category"].isin(shown)]
-    left, right = st.columns([3, 1])
+    selected = state.get("selected")
+    row = segments[segments.segment_id == selected] if selected is not None else None
+    left, right = st.columns([5, 3])
     with left:
+        offline = st.toggle("Offline map (no background)")
         if view.empty:
-            st.warning("Select at least one priority level.")
-        elif st.toggle("Offline map (no background)"):
+            st.warning("No roads to show. Select at least one priority level.")
+        elif offline:
+            focus = None
+            if row is not None:
+                point = row.geometry.iloc[0].interpolate(0.5, normalized=True)
+                focus = (point.y, point.x)
             st.plotly_chart(offline_map(view, mode, focus))
         else:
-            out = st_folium(folium_map(view, mode, focus, CENTRE), height=620,
-                            use_container_width=True, key=f"map_{choice}_{mode}",
+            out = st_folium(folium_map(view, mode, row, CENTRE), height=640, use_container_width=True,
+                            key=f"map_{selected}_{mode}_{'-'.join(shown)}",
                             returned_objects=["last_object_clicked"])
             click = (out or {}).get("last_object_clicked")
             if click:
-                spot = Point(click["lng"], click["lat"])
-                picked = view.loc[view.geometry.distance(spot).idxmin()]
+                nearest = view.geometry.distance(Point(click["lng"], click["lat"])).idxmin()
+                clicked = int(view.loc[nearest, "segment_id"])
+                if clicked != selected:
+                    state.selected = clicked
+                    st.rerun()
         legend()
+        st.caption("Missing OpenStreetMap information means unknown, not necessarily absent infrastructure.")
     with right:
-        if picked is None:
+        if row is None:
             st.info("Click a road on the map, or search for one, to see why it scored as it did.")
         else:
-            st.subheader(picked["name"] if isinstance(picked["name"], str) else "Unnamed road")
-            value = picked[f"{mode}_score"]
-            if pd.isna(value):
-                st.write("Bridge or flyover: not scored for pedestrians.")
-            else:
-                st.metric("Screening score", f"{value:.1f} / 100", picked[f"{mode}_category"],
-                          delta_color="off", delta_arrow="off")
-                one = picked.to_frame().T
-                for name, weight in weights.items():
-                    part = float(factor(one.astype({name: float}), name).iloc[0])
-                    st.progress(part, text=f"{name.replace('_', ' ').capitalize()}: {100 * weight * part:.0f} points")
-                why, action = explain(picked, mode)
-                st.markdown("**Suggested checks**")
-                for item in filter(None, action.split("; ")):
-                    st.markdown(f"- {item}")
-            if picked.anomaly:
-                st.warning("Unusual road layout (Isolation Forest). Not proof of danger.")
+            details(row, mode, label, weights, shown)
 
 elif page == "ML insights":
     forest, dbscan = stats["isolation_forest"], stats["dbscan"]

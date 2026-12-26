@@ -6,23 +6,36 @@ import plotly.graph_objects as go
 COLOURS = {"High": "#C62828", "Medium": "#F2B705", "Lower": "#8a9ba8", "Not assessed": "#5e35b1"}
 
 
-def folium_map(segments: gpd.GeoDataFrame, mode: str, focus: tuple[float, float] | None,
+def folium_map(segments: gpd.GeoDataFrame, mode: str, selected: gpd.GeoDataFrame | None,
                centre: tuple[float, float]) -> folium.Map:
-    m = folium.Map(location=focus or centre, zoom_start=17 if focus else 15, tiles="OpenStreetMap")
+    focus = None
+    if selected is not None:
+        point = selected.geometry.iloc[0].interpolate(0.5, normalized=True)
+        focus = (point.y, point.x)
+    m = folium.Map(location=focus or centre, zoom_start=17 if focus else 15, tiles="OpenStreetMap",
+                   control_scale=True)
     folium.TileLayer(
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
         attr="Imagery (c) Esri", name="Satellite", show=False).add_to(m)
-    data = segments[["geometry", "name", f"{mode}_score", f"{mode}_category"]].astype({f"{mode}_score": object}).fillna(
-        {"name": "Unnamed road", f"{mode}_score": "not scored"})
+    score, category = f"{mode}_score", f"{mode}_category"
+    data = segments[["geometry", "name", "segment_id", score, category]].astype({score: object}).fillna(
+        {"name": "Unnamed road", score: "not scored"})
+    if selected is not None:  # halo under the selected road
+        folium.GeoJson(selected[["geometry"]], interactive=False,
+                       style_function=lambda f: {"color": "#17252A", "weight": 13, "opacity": .9}).add_to(m)
+    outlined = data[data[category] == "Medium"]
+    if not outlined.empty:  # dark edge keeps amber visible on the street map
+        folium.GeoJson(outlined[["geometry"]], interactive=False,
+                       style_function=lambda f: {"color": "#5C4400", "weight": 6}).add_to(m)
     folium.GeoJson(
         data,
-        style_function=lambda f: {"color": COLOURS[f["properties"][f"{mode}_category"]],
-                                  "weight": 2 if f["properties"][f"{mode}_category"] == "Lower" else 4},
-        tooltip=folium.GeoJsonTooltip(fields=["name", f"{mode}_score", f"{mode}_category"],
-                                      aliases=["Road", "Score", "Screening priority"]),
+        style_function=lambda f: {"color": COLOURS[f["properties"][category]],
+                                  "weight": {"High": 5, "Medium": 4}.get(f["properties"][category], 2.5),
+                                  "dashArray": "6 5" if f["properties"][category] == "Not assessed" else None},
+        highlight_function=lambda f: {"weight": 8},
+        tooltip=folium.GeoJsonTooltip(fields=["name", "segment_id", score, category],
+                                      aliases=["Road", "Segment ID", "Screening score", "Priority"]),
     ).add_to(m)
-    if focus:
-        folium.Marker(focus).add_to(m)
     folium.LayerControl().add_to(m)
     return m
 

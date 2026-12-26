@@ -22,7 +22,7 @@ def test_every_page_renders() -> None:
 def test_road_search_and_weight_change() -> None:
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
     for user in ["Pedestrian", "Two-wheeler"]:
-        app.sidebar.radio[1].set_value(user).run(timeout=60)
+        app.radio(key="user").set_value(user).run(timeout=60)
         app.sidebar.radio[0].set_value("Risk map").run(timeout=60)
         app.selectbox[0].set_value("Old Pune Road").run(timeout=60)
         app.sidebar.slider[0].set_value(1.0).run(timeout=60)
@@ -30,3 +30,12 @@ def test_road_search_and_weight_change() -> None:
     app.sidebar.radio[0].set_value("Recommendations").run(timeout=60)
     app.text_input[0].set_value("road").run(timeout=60)
     assert not app.exception
+
+
+def test_selected_road_details_and_clear() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
+    app.sidebar.radio[0].set_value("Risk map").run(timeout=60)
+    app.selectbox[0].set_value("Old Pune Road").run(timeout=60)
+    assert any(m.label == "Screening score" for m in app.metric)
+    next(b for b in app.button if b.label == "Clear selection").click().run(timeout=60)
+    assert not app.exception and app.selectbox[0].value is None
