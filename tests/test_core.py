@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point
 
+from src.confidence import ATTRIBUTES, confidence
 from src.config import METRIC_CRS, PED_WEIGHTS
 from src.feature_engineering import build_features, count_within
 from src.ml_engine import run_models
@@ -85,3 +86,16 @@ def test_known_and_unknown_are_not_invented() -> None:
     assert "Street lighting (as mapped): yes" in table.known[0] and "Street lighting" not in table.unknown[0]
     assert "Sidewalk (as mapped): left: yes" in table.known[1]
     assert "Posted speed limit" in table.unknown[2] and "Actual vehicle speeds" in table.unknown[2]
+
+
+def test_data_confidence_levels_and_independence() -> None:
+    row = pd.Series({"highway": "primary", "maxspeed": None, "surface": None})
+    assert confidence(row) == "Low"
+    assert confidence(pd.Series({**row, "maxspeed": "40", "lit": "yes"})) == "Moderate"
+    assert confidence(pd.Series({a: "no" for a in ATTRIBUTES})) == "High"
+    edges, nodes, pois = star()
+    before = add_scores(build_features(edges, nodes, pois))
+    edges["maxspeed"] = "40"
+    edges["lit"] = "yes"
+    after = add_scores(build_features(edges, nodes, pois))
+    assert before.ped_score.equals(after.ped_score)

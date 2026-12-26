@@ -61,4 +61,10 @@ def build_features(edges: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame,
         if column in roads:
             label = (f"{side}: " + roads[column].astype(str)).where(roads[column].notna())
             f["sidewalk"] = f["sidewalk"].where(f["sidewalk"].notna(), label)
+    crossings = pd.Series(False, index=pois.index)
+    for column in ["highway", "footway"]:
+        if column in pois:
+            crossings |= pois[column] == "crossing"
+    near = count_within(roads, pois[crossings].geometry, 30)
+    f["crossing"] = ["within 30 m" if n else None for n in near]  # none mapped means unknown
     return f

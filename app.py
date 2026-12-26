@@ -10,6 +10,7 @@ from shapely.geometry import Point
 from sklearn.preprocessing import StandardScaler
 from streamlit_folium import st_folium
 
+from src.confidence import LEVELS, confidence, known_count
 from src.config import AREA_LABEL, CAPS, CENTRE, METRIC_CRS, PED_WEIGHTS, PROCESSED_DIR, ROOT, TW_WEIGHTS
 from src.data_loader import NON_ROADS, load
 from src.ml_engine import COLUMNS
@@ -84,6 +85,8 @@ def details(row: gpd.GeoDataFrame, mode: str, label: str, weights: dict, shown: 
             st.markdown("\n".join(f"- {c}" for c in checks))
     st.markdown("**Field checks**")
     st.markdown("\n".join(f"- {c}" for c in BASIC_CHECKS[mode]))
+    st.metric("Data confidence", confidence(road), help=f"{known_count(road)} of 6 attributes mapped. "
+              "This describes the data, not the road's safety.")
     known, unknown = road_facts(road)
     st.markdown("**Known from OpenStreetMap:** " + "; ".join(known))
     st.markdown("**Unknown:** " + "; ".join(unknown))
@@ -149,6 +152,7 @@ with st.expander("How to use SafeRoute"):
 - **Screening score:** a 0 to 100 ranking for inspection, not an accident probability.
 - **High / Medium / Lower:** top 10%, next 20%, and the rest of scored segments (ties included).
 - **Not assessed:** no score was calculated. It does not mean lower priority.
+- **Data confidence:** High, Moderate or Low by how many of six road attributes are mapped. Not a safety rating.
 - **Segment:** one stretch of mapped road. A named road can have many.
 - **Unusual layout:** statistically different from other segments, not proven dangerous.
 """)
@@ -203,6 +207,9 @@ if page == "Overview":
                      column_config={"Road length tagged (%)": st.column_config.NumberColumn(format="%.1f")})
         st.caption("These attributes are not used in the score. Missing OpenStreetMap information "
                    "means unknown, not necessarily absent infrastructure.")
+    levels = segments.apply(confidence, axis=1).value_counts().reindex(LEVELS, fill_value=0)
+    st.markdown("**Data confidence (segments):** " + " · ".join(f"{k} {v:,}" for k, v in levels.items()))
+    st.caption("How much is mapped about each road. It is separate from priority and does not change scores.")
     st.subheader(f"Top-priority locations: {label.lower()}")
     event = st.dataframe(priority.head(10)[["location", "score", "category", "reasons", "satellite"]], hide_index=True, on_select="rerun", selection_mode="single-row", key=f"top_{mode}_{weights_id}",
                  column_config={"location": "Road or segment",
@@ -369,12 +376,12 @@ else:
         event = st.dataframe(
             table, hide_index=True, on_select="rerun", selection_mode="single-row",
             key=f"plan_{mode}_{query}_{'-'.join(shown)}_{order}_{weights_id}",
-            column_order=["road", "segment_id", "score", "category", "road_user", "indicators", "unknown",
+            column_order=["road", "segment_id", "score", "category", "data_confidence", "road_user", "indicators", "unknown",
                           "suggested_action",
                           "field_checks", "potential_interventions", "satellite", "map"],
             column_config={
                 "road": "Road", "segment_id": "ID", "category": "Priority", "road_user": "Road user",
-                "indicators": "Main indicators", "unknown": "Unknown",
+                "data_confidence": "Data confidence", "indicators": "Main indicators", "unknown": "Unknown",
                 "suggested_action": "Suggested action", "field_checks": "Suggested field checks",
                 "potential_interventions": "Potential interventions",
                 "score": st.column_config.ProgressColumn("Screening score", min_value=0, max_value=100, format="%.1f"),
@@ -386,6 +393,7 @@ else:
         with st.expander(f"Inspection card: {card.road} (ID {card.segment_id})", expanded=True):
             score_text = "Not assessed" if pd.isna(card.score) else f"{card.score:.1f} / 100, {card.category} priority"
             st.markdown(f"**{card.road_user} screening:** {score_text}")
+            st.markdown(f"**Data confidence:** {card.data_confidence} ({card.attributes_mapped} attributes mapped)")
             st.markdown(f"**Why (contributing indicators):** {card.indicators}")
             st.markdown(f"**Known:** {card.known}")
             st.markdown(f"**Unknown:** {card.unknown}")

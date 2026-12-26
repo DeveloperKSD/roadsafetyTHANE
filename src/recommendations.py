@@ -1,6 +1,8 @@
 """Rule-based reasons and actions, only where an indicator supports them."""
 import pandas as pd
 
+from src.confidence import confidence, known_count
+
 RULES = {
     "ped": [
         ("schools", 1, "school/college within 200 m", "Check school-zone traffic calming"),
@@ -56,7 +58,7 @@ INTERVENTIONS = {
 
 
 TAG_NAMES = {"maxspeed": "Posted speed limit", "surface": "Surface material",
-             "lit": "Street lighting", "sidewalk": "Sidewalk"}
+             "lit": "Street lighting", "sidewalk": "Sidewalk", "crossing": "Pedestrian crossing"}
 # OpenStreetMap indicators cannot show these, so they are unknown for every road.
 ALWAYS_UNKNOWN = ["Actual vehicle speeds", "Surface condition", "Footpath condition"]
 ACTIONS = {"High": "Conduct a physical road safety inspection",
@@ -92,9 +94,11 @@ def inspection_table(f: pd.DataFrame, mode: str, weights: dict | None = None) ->
             "road": r["name"] if isinstance(r["name"], str) else f"Unnamed segment {r['segment_id']}",
             "score": r[f"{mode}_score"], "category": r[f"{mode}_category"],
             "road_user": "Pedestrian" if mode == "ped" else "Two-wheeler",
+            "data_confidence": confidence(r), "attributes_mapped": f"{known_count(r)} of 6",
             "indicators": "; ".join(h[1] for h in hits) or ("No indicator triggered" if scored else "Not assessed"),
             "known": "; ".join(known), "unknown": "; ".join(unknown),
-            "suggested_action": ACTIONS[r[f"{mode}_category"]], "length_m": r["length_m"],
+            "suggested_action": ACTIONS[r[f"{mode}_category"]]
+            + (". Physical verification required" if confidence(r) == "Low" else ""), "length_m": r["length_m"],
             "lat": round(point.y, 6), "lon": round(point.x, 6),
             "field_checks": "; ".join([h[2] for h in hits] + BASIC_CHECKS[mode]),
             "potential_interventions": "; ".join(INTERVENTIONS[mode][h[0]] for h in hits) or "Decide after site visit",
