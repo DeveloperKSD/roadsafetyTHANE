@@ -12,9 +12,10 @@ from src.config import CENTRE, DISCLAIMER, PED_WEIGHTS, PROCESSED_DIR, RADIUS_M,
 from src.data_loader import coverage, load
 from src.recommendations import explain, priority_table
 from src.risk_scoring import add_scores, factor
+from src.style import header, legend, tidy
 from src.visualisation import COLOURS, folium_map, offline_map
 
-st.set_page_config(page_title="SafeRoute Thane", page_icon="🛵", layout="wide")
+st.set_page_config(page_title="SafeRoute Thane", layout="wide")
 MODES = {"Pedestrian": "ped", "Two-wheeler": "tw"}
 
 
@@ -26,7 +27,7 @@ def read_outputs() -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict, pd.DataFrame]:
             coverage(load("edges")))
 
 
-st.title("SafeRoute Thane")
+header()
 st.caption(DISCLAIMER)
 try:
     segments, _, stats, tags = read_outputs()
@@ -34,6 +35,7 @@ except Exception as error:
     st.error(f"Results not found. Run `python -m src.pipeline`, then reload. ({error})")
     st.stop()
 
+st.sidebar.markdown("## SafeRoute")
 page = st.sidebar.radio("Page", ["Overview", "Risk map", "ML insights", "Recommendations"])
 label = st.sidebar.radio("Road user", list(MODES))
 mode = MODES[label]
@@ -57,9 +59,9 @@ if page == "Overview":
     left, right = st.columns(2)
     top = priority.head(10)
     left.markdown(f"**Top locations: {label.lower()}**")
-    left.plotly_chart(px.bar(top, x="score", y="location", orientation="h", range_x=[0, 100],
+    left.plotly_chart(tidy(px.bar(top, x="score", y="location", orientation="h", range_x=[0, 100],
                              color_discrete_sequence=["#0b6e69"])
-                      .update_yaxes(autorange="reversed", title=None))
+                      .update_yaxes(autorange="reversed", title=None)))
     right.markdown("**Share of road length with each OpenStreetMap tag**")
     right.dataframe(tags, hide_index=True)
     right.caption("Low coverage means unknown, not that the infrastructure is missing.")
@@ -88,7 +90,7 @@ elif page == "Risk map":
             if click:
                 spot = Point(click["lng"], click["lat"])
                 picked = view.loc[view.geometry.distance(spot).idxmin()]
-        st.caption("Red: top 10%. Orange: next 20%. Grey: lower. Purple: bridge, not scored for pedestrians.")
+        legend()
     with right:
         if picked is None:
             st.info("Click a road on the map, or search for one, to see why it scored as it did.")
