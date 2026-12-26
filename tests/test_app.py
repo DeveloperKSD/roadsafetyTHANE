@@ -1,0 +1,32 @@
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+
+def test_app_renders() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=30)
+    assert not app.exception
+    assert app.title[0].value == "SafeRoute Thane"
+
+
+def test_every_page_renders() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
+    for page in ["Overview", "Risk map", "ML insights", "Recommendations"]:
+        app.sidebar.radio[0].set_value(page).run(timeout=60)
+        assert not app.exception and not app.error, page
+    app.sidebar.radio[0].set_value("Risk map").run(timeout=60)
+    app.toggle[0].set_value(True).run(timeout=60)
+    assert not app.exception
+
+
+def test_road_search_and_weight_change() -> None:
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=60)
+    for user in ["Pedestrian", "Two-wheeler"]:
+        app.sidebar.radio[1].set_value(user).run(timeout=60)
+        app.sidebar.radio[0].set_value("Risk map").run(timeout=60)
+        app.selectbox[0].set_value("Old Pune Road").run(timeout=60)
+        app.sidebar.slider[0].set_value(1.0).run(timeout=60)
+        assert not app.exception, app.exception
+    app.sidebar.radio[0].set_value("Recommendations").run(timeout=60)
+    app.text_input[0].set_value("road").run(timeout=60)
+    assert not app.exception

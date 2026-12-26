@@ -1,0 +1,52 @@
+"""Road-segment features for publicly accessible roads."""
+import geopandas as gpd
+import pandas as pd
+
+from src.config import CLASS_LEVEL, METRIC_CRS
+
+
+def class_level(value: str) -> float:
+    return max((CLASS_LEVEL.get(t.removesuffix("_link"), 0) for t in str(value).split(";")), default=0)
+
+
+def count_within(roads: gpd.GeoDataFrame, points: gpd.GeoSeries, metres: float) -> list[int]:
+    if points.empty:
+        return [0] * len(roads)
+    hits = points.sindex.query(roads.geometry, predicate="dwithin", distance=metres)[0]
+    return pd.Series(hits).value_counts().reindex(range(len(roads)), fill_value=0).tolist()
+
+
+def build_features(edges: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame,
+                   pois: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    access = edges.get("access", pd.Series(index=edges.index, dtype=object)).fillna("")
+    private = access.str.split(";").map(lambda v: bool({"private", "no"} & set(v)))
+    roads = edges[(edges["highway"].map(class_level) > 0) & ~private].to_crs(METRIC_CRS).reset_index(drop=True)
+    nodes, pois = nodes.to_crs(METRIC_CRS), pois.to_crs(METRIC_CRS)
+
+    degree = pd.concat([roads["u"], roads["v"]]).value_counts()  # public roads only
+    junctions = nodes[nodes["osmid"].isin(degree[degree >= 3].index)].geometry
+
+    def select(column: str, values: list[str]) -> gpd.GeoSeries:
+        if column not in pois:
+            return pois.geometry.iloc[:0]
+        return pois[pois[column].isin(values)].geometry
+
+    f = roads[["u", "v", "highway", "geometry"]].copy()
+    f["segment_id"] = range(len(f))
+    f["name"] = roads.get("name")
+    f["length_m"] = roads.length.round(1)
+    f["road_class"] = roads["highway"].map(class_level)
+    f["junction_density"] = count_within(roads, junctions, 100)
+    ends = pd.concat([roads["u"].map(degree), roads["v"].map(degree)], axis=1).max(axis=1)
+    f["complexity"] = ((ends - 2) / 2).clip(0, 1)
+    f["roundabout"] = (roads.get("junction", pd.Series(index=roads.index, dtype=object)) == "roundabout").astype(int)
+    f["oneway"] = roads["oneway"].astype(str).str.contains("True").astype(int)
+    f["schools"] = count_within(roads, select("amenity", ["school", "college"]), 200)
+    f["hospitals"] = count_within(roads, select("amenity", ["hospital"]), 200)
+    stops = pd.concat([select("highway", ["bus_stop"]), select("amenity", ["bus_station"])])
+    f["bus_stops"] = count_within(roads, stops, 150)
+    bridge = roads.get("bridge", pd.Series(index=roads.index, dtype=object)).fillna("no")
+    f["elevated"] = bridge.astype(str).str.contains("yes|viaduct")
+    for tag in ["maxspeed", "surface", "sidewalk"]:
+        f[tag] = roads.get(tag)  # missing stays missing (unknown)
+    return f

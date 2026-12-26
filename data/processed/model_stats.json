@@ -1,0 +1,22 @@
+{
+  "dbscan": {
+    "eps": 2.742,
+    "min_samples": 15,
+    "clusters": 3,
+    "noise_share": 0.028,
+    "silhouette_without_noise": 0.156,
+    "stability_ari": {
+      "0.9": 0.834,
+      "1.1": 0.662
+    }
+  },
+  "isolation_forest": {
+    "trees": 200,
+    "contamination": 0.05,
+    "flagged": 109,
+    "seed_overlap_jaccard": [
+      0.652,
+      0.802
+    ]
+  }
+}
